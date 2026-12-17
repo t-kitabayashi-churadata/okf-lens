@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"path/filepath"
 	"sort"
 	"strings"
 )
@@ -125,4 +126,38 @@ func excludedByAncestor(ex *matcher, root string) bool {
 		}
 	}
 	return false
+}
+
+// IncludedDir は、dir 配下の相対パス rel が、Scan の対象になる concept 候補かを返す。
+// 規則は Scan と同じ(除外パターン、"." で始まるディレクトリ、予約ファイル名、.md 以外)。
+// ファイルの存在は確かめない。
+func IncludedDir(dir string, exclude []string, rel string) (bool, error) {
+	ex, err := loadMatcher(os.DirFS(dir), exclude)
+	if err != nil {
+		return false, err
+	}
+	rel = path.Clean(strings.ReplaceAll(rel, `\`, "/"))
+	if !fs.ValidPath(rel) || rel == "." {
+		return false, nil
+	}
+	parts := strings.Split(rel, "/")
+	for i := range parts {
+		isDir := i < len(parts)-1
+		if isDir && strings.HasPrefix(parts[i], ".") {
+			return false, nil
+		}
+		if ex.match(strings.Join(parts[:i+1], "/"), isDir) {
+			return false, nil
+		}
+	}
+	return isConceptCandidate(parts[len(parts)-1]), nil
+}
+
+// IgnoreFileDigest は、検索ルートの .okf-lensignore の内容を返す。無ければ空文字列。
+func IgnoreFileDigest(dir string) string {
+	b, err := os.ReadFile(filepath.Join(dir, IgnoreFileName))
+	if err != nil {
+		return ""
+	}
+	return string(b)
 }

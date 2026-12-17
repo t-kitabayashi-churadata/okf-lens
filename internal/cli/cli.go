@@ -34,6 +34,8 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		return runSearch(args[1:], stdout, stderr)
 	case "types":
 		return runTypes(args[1:], stdout, stderr)
+	case "index":
+		return runIndex(args[1:], stdout, stderr)
 	case "version", "-v", "--version":
 		fmt.Fprintf(stdout, "okf-lens %s\n", Version)
 		return exitOK
@@ -53,6 +55,7 @@ func usage(w io.Writer) {
 使い方:
   okf-lens search [QUERY] [フラグ]   文書を検索する
   okf-lens types [フラグ]            使われている type を件数付きで表示する
+  okf-lens index build|update        検索用の索引(SQLite)を作る、更新する
   okf-lens version                   バージョンを表示する
   okf-lens help                      このヘルプを表示する
 
@@ -72,6 +75,7 @@ type common struct {
 	format  *string
 	verbose *bool
 	exclude *multiFlag
+	noIndex *bool
 }
 
 func newFlagSet(name, synopsis string, stderr io.Writer) (*flag.FlagSet, common) {
@@ -82,6 +86,7 @@ func newFlagSet(name, synopsis string, stderr io.Writer) (*flag.FlagSet, common)
 		format:  fs.String("format", "table", "出力形式(table または json)"),
 		verbose: fs.Bool("verbose", false, "読み飛ばしたファイルと警告の詳細を表示する"),
 		exclude: new(multiFlag),
+		noIndex: fs.Bool("no-index", false, "索引(.okf-lens-index/index.db)があっても使わず、全ファイルを読む"),
 	}
 	fs.Var(c.exclude, "exclude", "除外するファイルやディレクトリ(gitignore 風)。繰り返し指定できる。検索ルートの .okf-lensignore と合わせて適用する")
 	fs.Usage = func() {
@@ -167,19 +172,30 @@ func runSearch(args []string, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 
-	res, err := source.ScanDir(*c.dir, source.Options{Exclude: *c.exclude})
-	if err != nil {
-		return reportScanError(stderr, err)
-	}
-	reportProblems(stderr, res, *c.verbose)
-
-	docs := filterByLinks(res.Docs, linksTo, linkedFrom, stderr)
-	matches := query.Search(docs, query.Query{
+	q := query.Query{
 		Text:  strings.Join(positional, " "),
 		Tags:  tags,
 		Types: types,
 		Where: where,
-	})
+	}
+	var matches []query.Match
+	if idx := openIndex(c, stderr); idx != nil {
+		defer idx.Close()
+		matches, err = searchByIndex(idx, q, linksTo, linkedFrom, stderr)
+		if err != nil {
+			fmt.Fprintf(stderr, "エラー: %v\n", err)
+			return exitError
+		}
+	} else {
+		res, err := source.ScanDir(*c.dir, source.Options{Exclude: *c.exclude})
+		if err != nil {
+			return reportScanError(stderr, err)
+		}
+		reportProblems(stderr, res, *c.verbose)
+
+		docs := filterByLinks(res.Docs, linksTo, linkedFrom, stderr)
+		matches = query.Search(docs, q)
+	}
 
 	if *c.format == "json" {
 		err = writeSearchJSON(stdout, matches)
@@ -208,13 +224,25 @@ func runTypes(args []string, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 
-	res, err := source.ScanDir(*c.dir, source.Options{Exclude: *c.exclude})
-	if err != nil {
-		return reportScanError(stderr, err)
+	var counts []typeCount
+	if idx := openIndex(c, stderr); idx != nil {
+		defer idx.Close()
+		tcs, err := idx.Types()
+		if err != nil {
+			fmt.Fprintf(stderr, "エラー: %v\n", err)
+			return exitError
+		}
+		for _, tc := range tcs {
+			counts = append(counts, typeCount{Type: tc.Type, Count: tc.Count})
+		}
+	} else {
+		res, err := source.ScanDir(*c.dir, source.Options{Exclude: *c.exclude})
+		if err != nil {
+			return reportScanError(stderr, err)
+		}
+		reportProblems(stderr, res, *c.verbose)
+		counts = countTypes(res)
 	}
-	reportProblems(stderr, res, *c.verbose)
-
-	counts := countTypes(res)
 	if *c.format == "json" {
 		err = writeTypesJSON(stdout, counts)
 	} else {
