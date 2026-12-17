@@ -236,3 +236,23 @@ func anyContains(list []string, sub string) bool {
 	}
 	return false
 }
+
+// FieldValues は、--where の比較に使う、frontmatter の値の正規化済みの文字列を返す。
+// リストは要素ごと、スカラは1つ。比較できない値(マップなど)は "\x00" になり、どの条件にも一致しない。
+// 索引が、検索と同じ比較をするために使う。
+func FieldValues(v any) []string {
+	if l, ok := v.([]any); ok {
+		out := make([]string, 0, len(l))
+		for _, e := range l {
+			out = append(out, scalarString(e))
+		}
+		return out
+	}
+	return []string{scalarString(v)}
+}
+
+// Fold は検索の比較に使う正規化(NFC と小文字化)を行う。
+func Fold(s string) string { return fold(s) }
+
+// DefaultStatus は status を省略した文書に適用する値。
+const DefaultStatus = defaultStatus

@@ -17,8 +17,27 @@ func filterByLinks(docs []*okf.Document, linksTo, linkedFrom []string, stderr io
 	if len(linksTo) == 0 && len(linkedFrom) == 0 {
 		return docs
 	}
-	g := graph.Build(docs)
+	allowed := allowedByLinks(graph.Build(docs), linksTo, linkedFrom, stderr)
+	var out []*okf.Document
+	for _, d := range docs {
+		if allowed[d.Path] {
+			out = append(out, d)
+		}
+	}
+	return out
+}
 
+// linkGraph は、リンクの条件を評価するために必要な操作。graph.Graph と、索引(index.DB)が満たす。
+type linkGraph interface {
+	Has(key string) bool
+	Path(key string) (string, bool)
+	Backlinks(target string) []string
+	Outlinks(source string) []string
+}
+
+// allowedByLinks は --links-to と --linked-from に合う文書のパスの集合を返す。複数指定は AND。
+// どちらも指定がなければ nil(絞らない)。
+func allowedByLinks(g linkGraph, linksTo, linkedFrom []string, stderr io.Writer) map[string]bool {
 	var allowed map[string]bool // nil はまだ絞っていない状態。値は文書のパス
 	narrow := func(set map[string]bool) {
 		if allowed == nil {
@@ -57,12 +76,5 @@ func filterByLinks(docs []*okf.Document, linksTo, linkedFrom []string, stderr io
 		}
 		narrow(set)
 	}
-
-	var out []*okf.Document
-	for _, d := range docs {
-		if allowed[d.Path] {
-			out = append(out, d)
-		}
-	}
-	return out
+	return allowed
 }

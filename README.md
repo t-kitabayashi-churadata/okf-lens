@@ -66,6 +66,25 @@ OKF v0.2 のリンクを対象にする。
 
 `--links-to` と `--linked-from` に渡すパスは、検索ルートからの相対パス。`.md` と先頭の `/` は省略できる。存在しない文書も指定できる(壊れたリンクの参照元を探せる)。`index.md` と `log.md` からのリンクは数えない。
 
+## 索引(文書が多いとき)
+
+既定では、検索のたびに全ファイルを読む(1,000〜2,000 件までが目安)。1万件を超えるときは、索引を作ると、検索が数十ミリ秒になる。
+
+```sh
+# 全ファイルを読み、<dir>/.okf-lens-index/index.db に索引を作る
+okf-lens index build --dir ./wiki
+
+# 変更したファイルだけ反映する(パスを並べる。--stdin なら、各行がパス。git diff --name-status の出力でもよい)
+git diff --name-status HEAD@{1} HEAD | okf-lens index update --dir ./wiki --stdin
+```
+
+- `search`(`--type`、`--where`、`--links-to`、`--linked-from` を含む)と `types` は、索引があれば、自動で使う。結果は、全走査と同じ。使いたくないときは `--no-index`。
+- 索引は、ファイルから作り直せる派生物。git には入れない(`.gitignore` に `.okf-lens-index/` を書く)。
+- 索引を作ったときと、`--exclude` や `.okf-lensignore` が違うときは、索引を使わず、全走査に戻る(注意を表示する)。除外を変えたら、`index build` で作り直す。
+- 索引は、ファイルの変更を自動では追わない。ファイルを変えたら `index update`(または `index build`)で反映する。反映しないと、古い内容で検索される。
+- 3文字以上の語は、全文検索の索引(FTS5 の trigram)で引く。3文字未満の語は、部分一致(LIKE)で探す。
+- 読み飛ばしたファイルと警告の件数は、`index build` の終了時に表示する。索引を使う `search` では表示しない。
+
 ## 除外ファイル
 
 README.md など concept ではないファイルは、検索ルートに `.okf-lensignore` を置いて除外する。書式は gitignore の簡易版。Git に入れると、チーム全員が同じ結果になる。
@@ -130,7 +149,7 @@ okf-stamp partition docs --max-files 100
 
 - Go のシングルバイナリ。ランタイム不要
 - コアライブラリと CLI を分離する
-- インデックスは持たず、毎回全走査する(1,000〜2,000 件を想定)
+- 既定は、インデックスを持たず、毎回全走査する(1,000〜2,000 件を想定)。多い場合は、任意で索引(SQLite)を作れる
 
 ## 開発環境
 
